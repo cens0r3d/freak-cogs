@@ -1,0 +1,27 @@
+{
+    "author": [
+        "cens0r3d"
+    ],
+    "install_msg": "Thank you for installing TLDL!\n\nThis cog transcribes Discord voice messages with OpenRouter's speech-to-text endpoint - no local Whisper, no ffmpeg for normal clips, no second account if you already use openrouter.\n\nSetup: set the key once with `[p]set api openrouter api_key,<your key>` (the same key tldw uses). Then either turn on a channel with `[p]tldl auto add #channel`, right click any voice message and pick \"Transcribe voice message\", react with the configured emoji, or reply to a voice message with `[p]tldl`.\n\n`[p]tldl digest 6h` sums up every voice message of the last hours into one digest. `[p]tldlset` holds the model, language, output mode and prompts; `[p]tldlset model list` shows every speech-to-text model with its price per hour.",
+    "name": "TLDL",
+    "short": "Transcribe voice messages to text, with an optional summary.",
+    "description": "Too Long, Didn't Listen: turns Discord voice messages into text. Works on native voice messages, forwarded voice messages and plain audio attachments, and can either transcribe them one by one or collapse a whole channel history into one digest. Three triggers: automatic per channel, a right click context menu entry (public or private), and a configurable reaction emoji. Speech-to-text runs on OpenRouter (Whisper, GPT-4o transcribe, Deepgram, ElevenLabs, Voxtral and others), summaries run on any chat model there. Clips longer than ten minutes or 20 MiB are re-encoded and split with ffmpeg. No moderation, no message storage, no per-user data.",
+    "end_user_data_statement": "This cog stores guild-level configuration (channel IDs, trigger emoji, output mode) and a global counter of transcribed messages, audio seconds and cost in Red's Config. Message content and transcripts are not stored, and no per-user data is kept.",
+    "requirements": [],
+    "tags": [
+        "voice",
+        "transcription",
+        "speech-to-text",
+        "openrouter",
+        "accessibility"
+    ],
+    "min_bot_version": "3.5.0",
+    "min_python_version": [
+        3,
+        9,
+        0
+    ],
+    "hidden": false,
+    "disabled": false,
+    "type": "COG"
+}
