@@ -29,6 +29,7 @@ running bot and fixed by hand.
 | [tiktokwatch](tiktokwatch/README.md) | TikTok livestream and clip alerts. |
 | [voicesay](voicesay/README.md) | Sends an audio attachment as a native Discord voice message. |
 | [micwatch](micwatch/README.md) | Moves members who keep their mic open into a quarantine channel. |
+| [autoplayguard](autoplayguard/README.md) | Restarts autoplay when Red's Audio cog closed the player after repeated playback errors — keeps a 24/7 channel running. |
 | [naminter](naminter/README.md) | Checks a username against 700+ sites. |
 | [osint](osint/README.md) | Passive lookups for IPs, domains, ASNs, URLs and files. |
 | [sherlockosint](sherlockosint/README.md) | Archived fork: username search over the Sherlock site list. |

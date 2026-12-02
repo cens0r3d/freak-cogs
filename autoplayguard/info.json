@@ -1,0 +1,16 @@
+{
+    "author": ["cens0r3d"],
+    "name": "AutoplayGuard",
+    "description": "Keeps a 24/7 autoplay channel alive. When Red's Audio cog closes a player after repeated playback errors (YouTube bot checks, dead remote ciphers, ...), this cog rejoins the voice channel and asks Audio's autoplay API for the next track, so the autoplay chain continues without anyone typing a command.",
+    "disabled": false,
+    "end_user_data_statement": "This cog does not store any end user data. Only per-guild settings (enabled flag, watchdog flag, restart limit, last voice channel and channel id) are stored in Red's Config.",
+    "hidden": false,
+    "install_msg": "Thanks for installing AutoplayGuard!\n\n1. `[p]load autoplayguard`\n2. `[p]autoplayguard enable` on the server that runs 24/7 autoplay\n3. Start playback once so the voice channel gets remembered\n4. Optional: `[p]autoplayguard watchdog` to also catch silent dead air\n\nAutoplay itself still has to be enabled in Audio (`[p]audioset autoplay toggle`).",
+    "min_bot_version": "3.5.0",
+    "min_python_version": [3, 8, 0],
+    "required_cogs": {"audio": "https://docs.discord.red/en/stable/cog_guides/audio.html"},
+    "requirements": [],
+    "short": "Restart autoplay after Audio killed the player",
+    "tags": ["audio", "music", "autoplay", "lavalink", "reconnect", "247"],
+    "type": "COG"
+}
