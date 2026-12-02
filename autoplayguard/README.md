@@ -93,6 +93,21 @@ YouTube-side block, not a Red bug. Two Lavalink-side cures, both in
 Until one of those is configured, expect this cog to fire every few hundred
 hours and to give up when the block lasts longer than its restart limit.
 
+## Development
+
+Two harnesses drive the cog against stubs — no Discord connection, no Lavalink,
+no running bot:
+
+```
+python autoplayguard/tests/test_offline.py      # hook, restart, retries, rate limit, watchdog
+python autoplayguard/tests/test_integration.py  # real commands.Bot: command tree, dispatch, embed
+```
+
+Both need the bot's venv (Red, discord.py, lavalink installed) and exit non-zero
+on failure. Re-run them after a Red update: the cog reads Audio's
+`increase_error_counter()`, `_error_counter`, `_disconnected_players` and
+`api_interface.autoplay()`.
+
 ## Troubleshooting
 
 - **Nothing happens on an error.** Check `[p]autoplayguard` — it must be
