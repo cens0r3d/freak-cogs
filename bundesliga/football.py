@@ -242,9 +242,12 @@ def apply_state(
             pre_sent = True
 
     if previous_phase in (None, PHASE_PRE) and phase != PHASE_PRE:
-        events.append(
-            {"type": "full" if phase == PHASE_FULL else "kickoff", "match": match}
-        )
+        # A first sight of a match that is already running is not a kick-off:
+        # the state was pruned, or the cog started mid-match.
+        if previous is not None:
+            events.append(
+                {"type": "full" if phase == PHASE_FULL else "kickoff", "match": match}
+            )
     elif previous_phase in RUNNING_PHASES and phase != previous_phase:
         if phase == PHASE_HALF:
             events.append({"type": "half", "match": match})

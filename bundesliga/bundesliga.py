@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -22,6 +23,7 @@ from redbot.core.bot import Red
 from redbot.core.data_manager import cog_data_path
 from redbot.core.utils.chat_formatting import box, humanize_list
 
+from . import espn as espn_lib
 from . import football
 from .api import LEAGUES, OpenLigaDB, OpenLigaError
 
@@ -52,12 +54,30 @@ EVENT_COLOURS = {
     "full": 0xE74C3C,
 }
 EVENT_ICONS = {
+    "comment": "📝",
     "pre": "⏰",
     "kickoff": "🟢",
     "goal": "⚽",
     "half": "⏸",
     "full": "🏁",
 }
+
+#: Colours and icons for the extra cards the ESPN feed adds.
+CARD_COLOURS = {
+    "yellow": 0xF1C40F,
+    "red": 0xE74C3C,
+    "yellow_red": 0xE67E22,
+    "substitution": 0x3498DB,
+    "penalty_missed": 0x95A5A6,
+    "var": 0x9B59B6,
+}
+COMMENT_COLOUR = 0x7F8C8D
+#: Commentary lines per message; a 90 minute match produces about 150 of them.
+COMMENT_BATCH = 5
+#: How long a failed ESPN lookup is remembered before it is tried again.
+ESPN_RETRY = 300
+#: Seen ESPN event keys kept per match (cards, subs, commentary lines).
+MAX_SEEN_EVENTS = 400
 
 
 def _clamp(value: Any, low: int, high: int, default: int) -> int:
@@ -66,6 +86,18 @@ def _clamp(value: Any, low: int, high: int, default: int) -> int:
     except (TypeError, ValueError):
         return default
     return max(low, min(high, number))
+
+
+def _switch(value: Any, current: bool) -> Optional[bool]:
+    """Parse an on/off argument; an empty argument flips the current value."""
+    text = (value or "").strip().lower()
+    if not text:
+        return not current
+    if text in ("on", "an", "true", "yes", "ja", "1"):
+        return True
+    if text in ("off", "aus", "false", "no", "nein", "0"):
+        return False
+    return None
 
 
 def _unique_teams(matches: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -81,7 +113,7 @@ def _unique_teams(matches: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 class Bundesliga(commands.Cog):
     """Live Bundesliga feed: kick-off, goals, half-time, full-time."""
 
-    __version__ = "1.0.0"
+    __version__ = "1.1.0"
 
     def __init__(self, bot: Red) -> None:
         self.bot = bot
@@ -94,10 +126,14 @@ class Bundesliga(commands.Cog):
             pre_minutes=10,
             interval=60,
             role_id=None,
+            cards=True,
+            commentary=False,
         )
         self.config.register_global(match_state={})
         self.session: Optional[aiohttp.ClientSession] = None
         self.api: Optional[OpenLigaDB] = None
+        self.espn: Optional[espn_lib.Espn] = None
+        self._espn_events: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
         self._ticker: Optional[asyncio.Task] = None
         self._wake = asyncio.Event()
         self._state: Dict[str, Dict[str, Any]] = {}
@@ -110,6 +146,7 @@ class Bundesliga(commands.Cog):
     async def cog_load(self) -> None:
         self.session = aiohttp.ClientSession(headers={"User-Agent": USER_AGENT})
         self.api = OpenLigaDB(self.session, cog_data_path(self))
+        self.espn = espn_lib.Espn(self.session)
         self._state = dict(await self.config.match_state() or {})
         self._ticker = asyncio.create_task(self._ticker_loop())
 
@@ -170,8 +207,8 @@ class Bundesliga(commands.Cog):
 
     async def _subscriptions(
         self,
-    ) -> List[Tuple[str, int, Dict[str, Any], Optional[int], int, int]]:
-        """Every watching channel as ``(league, channel, sub, role, pre, interval)``."""
+    ) -> List[Tuple[str, int, Dict[str, Any], Optional[int], int, int, bool, bool]]:
+        """Every watching channel as ``(league, channel, sub, role, pre, interval, cards, commentary)``."""
         result = []
         for guild_id, settings in (await self.config.all_guilds()).items():
             channels = settings.get("channels") or {}
@@ -189,6 +226,8 @@ class Bundesliga(commands.Cog):
             role_id = settings.get("role_id")
             pre_minutes = _clamp(settings.get("pre_minutes"), 0, MAX_PRE_MINUTES, 10)
             interval = _clamp(settings.get("interval"), MIN_INTERVAL, MAX_INTERVAL, 60)
+            cards = bool(settings.get("cards"))
+            commentary = bool(settings.get("commentary"))
             for channel_id, sub in channels.items():
                 sub = sub or {}
                 if not sub.get("teams") and not sub.get("all"):
@@ -201,6 +240,8 @@ class Bundesliga(commands.Cog):
                         int(role_id) if role_id else None,
                         pre_minutes,
                         interval,
+                        cards,
+                        commentary,
                     )
                 )
         return result
@@ -216,11 +257,20 @@ class Bundesliga(commands.Cog):
             return 0
 
         grouped: Dict[
-            str, List[Tuple[int, Dict[str, Any], Optional[int], int, int]]
+            str, List[Tuple[int, Dict[str, Any], Optional[int], int, int, bool, bool]]
         ] = {}
-        for league, channel_id, sub, role_id, pre_minutes, interval in subscriptions:
+        for (
+            league,
+            channel_id,
+            sub,
+            role_id,
+            pre_minutes,
+            interval,
+            cards,
+            commentary,
+        ) in subscriptions:
             grouped.setdefault(league, []).append(
-                (channel_id, sub, role_id, pre_minutes, interval)
+                (channel_id, sub, role_id, pre_minutes, interval, cards, commentary)
             )
 
         posted = 0
@@ -230,7 +280,19 @@ class Bundesliga(commands.Cog):
             watch_all = False
             pre_minutes = 0
             interval = MAX_INTERVAL
-            for _, sub, _, pre, channel_interval in watchers:
+            cards_wanted = False
+            commentary_wanted = False
+            for (
+                _,
+                sub,
+                _,
+                pre,
+                channel_interval,
+                channel_cards,
+                channel_commentary,
+            ) in watchers:
+                cards_wanted = cards_wanted or channel_cards
+                commentary_wanted = commentary_wanted or channel_commentary
                 if sub.get("all"):
                     watch_all = True
                 for team_id in sub.get("teams") or {}:
@@ -289,6 +351,23 @@ class Bundesliga(commands.Cog):
                 new_events, state = football.apply_state(
                     previous, match, now, pre_minutes
                 )
+                # ``apply_state`` owns the goal/phase keys only; the ESPN
+                # fingerprints have to survive it or every poll reposts them.
+                if previous and previous.get("espn"):
+                    state["espn"] = list(previous["espn"])
+                if cards_wanted or commentary_wanted:
+                    cards, comments = await self._espn_extras(
+                        league,
+                        match,
+                        state,
+                        now,
+                        commentary=commentary_wanted,
+                        first_sight=previous is None,
+                    )
+                    if cards:
+                        new_events.extend(cards)
+                    if comments:
+                        new_events.append(comments)
                 if new_events:
                     events.extend(new_events)
                 if state != previous:
@@ -308,12 +387,27 @@ class Bundesliga(commands.Cog):
     async def _dispatch(
         self,
         events: Sequence[Dict[str, Any]],
-        watchers: Sequence[Tuple[int, Dict[str, Any], Optional[int], int, int]],
+        watchers: Sequence[
+            Tuple[int, Dict[str, Any], Optional[int], int, int, bool, bool]
+        ],
     ) -> int:
         posted = 0
         for event in events:
             match = event["match"]
-            for channel_id, sub, role_id, _, _ in watchers:
+            kind = event["type"]
+            for (
+                channel_id,
+                sub,
+                role_id,
+                _,
+                _,
+                channel_cards,
+                channel_commentary,
+            ) in watchers:
+                if kind == "espn" and not channel_cards:
+                    continue
+                if kind == "comment" and not channel_commentary:
+                    continue
                 if not sub.get("all"):
                     teams = set()
                     for team_id in sub.get("teams") or {}:
@@ -353,6 +447,84 @@ class Bundesliga(commands.Cog):
                 self._last_post = datetime.now(timezone.utc).timestamp()
                 await asyncio.sleep(0.2)
         return posted
+
+    async def _espn_extras(
+        self,
+        league: str,
+        match: Dict[str, Any],
+        state: Dict[str, Any],
+        now: datetime,
+        *,
+        commentary: bool = False,
+        first_sight: bool = False,
+    ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """Cards and substitutions for one match - the events OpenLigaDB lacks.
+
+        Everything is keyed by its own fingerprint and remembered in the match
+        state, so a reload, a second channel or a shared poll never repeats it.
+        """
+        seen = list(state.get("espn") or [])
+        if self.espn is None or self.espn.slug(league) is None:
+            return [], None
+        if football.phase_of(match, now) == football.PHASE_PRE or not match.get(
+            "kickoff"
+        ):
+            return [], None
+
+        key = str(match["id"])
+        cached = self._espn_events.get(key)
+        event = cached[1] if cached else None
+        if cached is None or (
+            event is None and time.monotonic() - cached[0] > ESPN_RETRY
+        ):
+            try:
+                event = await self.espn.find_event(
+                    league,
+                    match["kickoff"],
+                    match["home"]["name"],
+                    match["away"]["name"],
+                )
+            except Exception:  # pragma: no cover - the lookup must never stop a poll
+                log.debug("Bundesliga: ESPN lookup failed", exc_info=True)
+                event = None
+            self._espn_events[key] = (time.monotonic(), event)
+        if not event:
+            return [], None
+
+        summary = await self.espn.summary(league, event["id"])
+        if not summary:
+            return [], None
+
+        events: List[Dict[str, Any]] = []
+        for entry in espn_lib.normalise(
+            summary, event.get("home", ""), event.get("away", "")
+        ):
+            if entry["key"] in seen:
+                continue
+            seen.append(entry["key"])
+            # A channel that starts watching mid-match gets the current score in
+            # the confirmation, not the twenty cards it missed.
+            if not first_sight:
+                events.append({"type": "espn", "entry": entry, "match": match})
+
+        batch = None
+        if commentary:
+            lines = [
+                line
+                for line in espn_lib.commentary_entries(summary)
+                if line["key"] not in seen
+            ]
+            if lines:
+                seen.extend(line["key"] for line in lines)
+                if not first_sight:
+                    batch = {
+                        "type": "comment",
+                        "lines": lines[-COMMENT_BATCH:],
+                        "match": match,
+                    }
+
+        state["espn"] = seen[-MAX_SEEN_EVENTS:]
+        return events, batch
 
     async def _save_state(self) -> None:
         self._prune_state()
@@ -453,7 +625,12 @@ class Bundesliga(commands.Cog):
         home = match["home"]["name"]
         away = match["away"]["name"]
         kind = event["type"]
-        embed = discord.Embed(colour=discord.Colour(EVENT_COLOURS.get(kind, 0x5865F2)))
+        colour = EVENT_COLOURS.get(kind)
+        if kind == "espn":
+            colour = CARD_COLOURS.get(event["entry"]["kind"])
+        elif kind == "comment":
+            colour = COMMENT_COLOUR
+        embed = discord.Embed(colour=discord.Colour(colour or 0x5865F2))
         icon = EVENT_ICONS.get(kind, "•")
         kickoff = match.get("kickoff")
         stamp = int(kickoff.timestamp()) if kickoff else None
@@ -484,6 +661,25 @@ class Bundesliga(commands.Cog):
                 f"{icon} Half-time — {home} {football.format_score(match)} {away}"
             )
             embed.description = "Second half coming up."
+        elif kind == "espn":
+            entry = event["entry"]
+            minute = f" · {entry['minute']}" if entry.get("minute") else ""
+            embed.title = f"{entry['icon']} {entry['label']}{minute}"
+            players = entry.get("players") or []
+            if entry["kind"] == "substitution" and len(players) >= 2:
+                embed.description = f"**{players[0]}** on for {players[1]}"
+            elif entry["kind"] == "var" and entry.get("text"):
+                embed.description = entry["text"]
+            elif players:
+                embed.description = f"**{players[0]}**"
+            else:
+                embed.description = entry.get("text") or entry["label"]
+        elif kind == "comment":
+            lines = [
+                f"`{line['minute'] or '·'}` {line['text']}" for line in event["lines"]
+            ]
+            embed.title = f"{icon} Live commentary"
+            embed.description = "\n".join(lines)
         else:
             embed.title = (
                 f"{icon} Full-time — {home} {football.format_score(match)} {away}"
@@ -916,6 +1112,7 @@ class Bundesliga(commands.Cog):
         last = f"<t:{int(self._last_poll)}:R>" if self._last_poll else "not yet"
         posted = f"<t:{int(self._last_post)}:R>" if self._last_post else "not yet"
         error = getattr(self.api, "last_error", None) if self.api else None
+        espn_error = getattr(self.espn, "last_error", None) if self.espn else None
         embed = discord.Embed(colour=await self._colour(ctx), title="Bundesliga status")
         embed.add_field(name="League", value=LEAGUES.get(league, league), inline=True)
         embed.add_field(name="Feeds here", value=str(len(channels)), inline=True)
@@ -925,8 +1122,22 @@ class Bundesliga(commands.Cog):
         embed.add_field(name="Next poll", value=f"in {delay}s", inline=True)
         embed.add_field(name="Last poll", value=last, inline=True)
         embed.add_field(name="Last post", value=posted, inline=True)
+        embed.add_field(
+            name="Cards & subs",
+            value="on (ESPN)" if settings.get("cards") else "off",
+            inline=True,
+        )
+        embed.add_field(
+            name="Commentary",
+            value="on (English)" if settings.get("commentary") else "off",
+            inline=True,
+        )
         if error:
             embed.add_field(name="Last error", value=error[:1000], inline=False)
+        if espn_error:
+            embed.add_field(
+                name="Last ESPN error", value=str(espn_error)[:1000], inline=False
+            )
         await ctx.send(embed=embed)
 
     @bundesliga.command(name="refresh")
@@ -979,6 +1190,16 @@ class Bundesliga(commands.Cog):
         )
         embed.add_field(
             name="Goal role", value=role.mention if role else "none", inline=True
+        )
+        embed.add_field(
+            name="Cards & subs",
+            value="on" if settings.get("cards") else "off",
+            inline=True,
+        )
+        embed.add_field(
+            name="Commentary",
+            value="on" if settings.get("commentary") else "off",
+            inline=True,
         )
         embed.set_footer(
             text=f"{ctx.clean_prefix}bundesliga set league|interval|prealert|role"
@@ -1058,6 +1279,55 @@ class Bundesliga(commands.Cog):
                     f"Pre-match alert set to {minutes} min."
                     if minutes
                     else "Pre-match alert disabled."
+                ),
+            )
+        )
+
+    @bundesliga_set.command(name="cards")
+    @commands.guild_only()
+    @commands.admin_or_permissions(manage_channels=True)
+    async def bundesliga_set_cards(
+        self, ctx: commands.Context, state: str = ""
+    ) -> None:
+        """Yellow/red cards and substitutions from ESPN (on/off)."""
+        current = bool(await self.config.guild(ctx.guild).cards())
+        wanted = _switch(state, current)
+        if wanted is None:
+            return await self._reply_error(ctx, "Use `on` or `off`.")
+        await self.config.guild(ctx.guild).cards.set(wanted)
+        self._wake.set()
+        await ctx.send(
+            embed=discord.Embed(
+                colour=await self._colour(ctx),
+                description=(
+                    "Cards and substitutions are on."
+                    if wanted
+                    else "Cards and substitutions are off."
+                ),
+            )
+        )
+
+    @bundesliga_set.command(name="commentary")
+    @commands.guild_only()
+    @commands.admin_or_permissions(manage_channels=True)
+    async def bundesliga_set_commentary(
+        self, ctx: commands.Context, state: str = ""
+    ) -> None:
+        """Post play-by-play commentary lines (English, from ESPN) (on/off)."""
+        current = bool(await self.config.guild(ctx.guild).commentary())
+        wanted = _switch(state, current)
+        if wanted is None:
+            return await self._reply_error(ctx, "Use `on` or `off`.")
+        await self.config.guild(ctx.guild).commentary.set(wanted)
+        self._wake.set()
+        await ctx.send(
+            embed=discord.Embed(
+                colour=await self._colour(ctx),
+                description=(
+                    "Live commentary is on - up to "
+                    f"{COMMENT_BATCH} lines per minute, in English."
+                    if wanted
+                    else "Live commentary is off."
                 ),
             )
         )

@@ -32,6 +32,8 @@ to `tabelle`, `subscribe` to `abo`.
 | `[p]buli set interval <30-600>` | Seconds between polls while a match runs (default 60) |
 | `[p]buli set prealert <0-120>` | Minutes before kick-off for the reminder card, `0` disables it (default 10) |
 | `[p]buli set role <role\|off>` | Role pinged on kick-off and goals |
+| `[p]buli set cards [on\|off]` | Yellow/red cards and substitutions from ESPN (default on) |
+| `[p]buli set commentary [on\|off]` | Play-by-play commentary lines, English (default off) |
 
 `subscribe`, `unsubscribe`, `refresh` and `set` need **Manage Channels**;
 everything else is open to everyone. The bot needs **View Channel**, **Send
@@ -47,15 +49,39 @@ One message per event, in the channel that subscribed:
 - **Goal** — new score as the title, scorer, minute, penalty / own goal tags
 - **Half-time** — the score at the break
 - **Full-time** — the result plus the list of goals
+- **Yellow card / red card / second yellow** — player and minute
+- **Substitution** — who comes on, who goes off
+- **Penalty missed**, **VAR** — when ESPN reports them
+- **Live commentary** (opt-in) — up to five play-by-play lines per poll
 
 A team subscription stays active and follows the team into the next matchday;
 `[p]buli unsubscribe <team>` ends it. A channel that starts watching a match
 already in progress gets the current score in the confirmation instead of the
 missed goals.
 
-## Data source
+## Data sources
 
-[OpenLigaDB](https://api.openligadb.de) (`/getmatchdata/<league>/<season>[/<matchday>]`).
+Two, and they divide the work.
+
+**OpenLigaDB** (`api.openligadb.de`) supplies fixtures, scores, the goal list and
+the table — that is where the German club names come from.
+
+**ESPN** (`site.api.espn.com`, the endpoint ESPN's own site calls) supplies what
+OpenLigaDB does not have: cards, substitutions, penalties, VAR and play-by-play
+commentary, plus the real match clock. It is keyless as well, but **it is an
+undocumented endpoint** — it can change without notice, and the cog then simply
+posts no cards (the goal feed keeps working). Cards are matched onto the German
+match by kickoff date and club name; goals are deliberately **not** taken from
+ESPN, so nothing is posted twice.
+
+Trade-offs, plainly:
+
+- ESPN's club names are English (`FC Cologne`, `Bayern Munich`). They are only
+  used to find the match, never shown — the embeds use the OpenLigaDB names.
+- The commentary text is English, which is why it is off by default.
+- A failed ESPN lookup costs the cards for one poll, nothing else.
+
+### OpenLigaDB details
 Free, keyless, no account — and the only public source that carries Bundesliga
 scores live without one. It is community-fed, so updates arrive during a match
 with a minute or two of lag; the live minute is therefore **estimated from the
@@ -94,9 +120,13 @@ Red's config, so a restart or reload mid-match does not replay the goals.
 | `That matched more than one team` | Use the full name (`Borussia Dortmund`, not `Borussia`) |
 | `OpenLigaDB is not answering …` | Source unreachable or answering a non-JSON page. `[p]buli refresh`, then check `[p]buli status` for the error |
 | Feed stays silent after `set league` | Changing the league clears the server's feeds by design — subscribe again |
+| No cards or substitutions at all | `[p]buli status` shows `Cards & subs: on` and the last ESPN error. The ESPN match is found by kickoff date + club name; a postponed match can miss it. `[p]buli set cards off` then on re-arms it |
+| Cards appear but no commentary | `[p]buli set commentary on` — it is off by default because the lines are English |
+| ESPN error in `status` | The undocumented endpoint changed or is blocked. Goals, half-time and full-time keep working; say so instead of reloading forever |
 | Duplicate messages | Only one instance may run this cog; two bots in the same channel both post |
 
 ## Requirements
 
 Red-DiscordBot 3.5.0+, discord.py 2.x, Python 3.9+. No extra packages —
-`aiohttp` ships with Red. Outbound HTTPS to `api.openligadb.de` is all it needs.
+`aiohttp` ships with Red. Outbound HTTPS to `api.openligadb.de` and (for cards
+and commentary) `site.api.espn.com`.

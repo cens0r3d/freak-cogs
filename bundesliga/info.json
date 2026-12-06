@@ -2,10 +2,10 @@
     "author": [
         "cens0r3d"
     ],
-    "install_msg": "Thank you for installing Bundesliga!\n\nData comes from OpenLigaDB (api.openligadb.de), which is free and needs no API key.\n\nUsage:\n`[p]bundesliga live` shows the matches running right now.\n`[p]bundesliga subscribe <team>` (or `all`) turns the current channel into a live feed: pre-match reminder, kick-off, every goal, half-time and full-time. Only members with Manage Channels can add or remove a feed.\n`[p]bundesliga fixtures [matchday]`, `[p]bundesliga table`, `[p]bundesliga teams`.\n`[p]bundesliga set league|interval|prealert|role` for the per-server settings; `[p]bundesliga status` shows what the ticker is doing.\n\nThe feed only polls while a match is running, about once a minute; outside the match windows it backs off to every 15 minutes.",
+    "install_msg": "Thank you for installing Bundesliga!\n\nData comes from OpenLigaDB (api.openligadb.de) for fixtures, goals and the table, and from ESPN (site.api.espn.com) for cards, substitutions and commentary. Both are free and need no key; the ESPN endpoint is undocumented, so cards degrade to nothing rather than break the feed.\n\nUsage:\n`[p]bundesliga live` shows the matches running right now.\n`[p]bundesliga subscribe <team>` (or `all`) turns the current channel into a live feed: pre-match reminder, kick-off, every goal, half-time and full-time. Only members with Manage Channels can add or remove a feed.\n`[p]bundesliga fixtures [matchday]`, `[p]bundesliga table`, `[p]bundesliga teams`.\n`[p]bundesliga set league|interval|prealert|role|cards|commentary` for the per-server settings; `[p]bundesliga status` shows what the ticker is doing.\n\nThe feed only polls while a match is running, about once a minute; outside the match windows it backs off to every 15 minutes.",
     "name": "Bundesliga",
-    "short": "Live Bundesliga scores and a per-channel goal feed.",
-    "description": "Bundesliga live ticker on the keyless OpenLigaDB API: shows running matches on demand, and posts a live feed into subscribed channels - pre-match reminder, kick-off, every goal with scorer and minute, half-time and the final result. Matchday fixtures, a table computed from the finished matches, and fuzzy team subscription. Works for 1. Bundesliga, 2. Bundesliga and 3. Liga, with a per-server poll interval, pre-match alert window and an optional role ping. The ticker polls only while a match is running and keeps its state on disk, so a restart does not replay goals.",
+    "short": "Live Bundesliga scores, cards and a per-channel feed.",
+    "description": "Bundesliga live ticker on two keyless sources: OpenLigaDB for fixtures, scores and the table, ESPN for cards, substitutions, penalties and play-by-play commentary. Shows running matches on demand, and posts a live feed into subscribed channels - pre-match reminder, kick-off, every goal with scorer and minute, yellow/red cards, substitutions, half-time and the final result. Matchday fixtures, a table computed from the finished matches, and fuzzy team subscription. Works for 1. Bundesliga, 2. Bundesliga and 3. Liga, with a per-server poll interval, pre-match alert window and an optional role ping. The ticker polls only while a match is running and keeps its state on disk, so a restart does not replay goals.",
     "end_user_data_statement": "This cog stores per-server configuration only (channel and role IDs, subscribed team IDs, poll interval, pre-match alert window) plus the last seen state of the matches it follows. No message content and no per-user data is stored.",
     "requirements": [],
     "tags": [
@@ -15,6 +15,8 @@
         "sports",
         "live",
         "scores",
+        "cards",
+        "ticker",
         "notification"
     ],
     "min_bot_version": "3.5.0",
