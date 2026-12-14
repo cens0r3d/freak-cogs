@@ -27,8 +27,15 @@ log = getLogger("red.freak_cogs.autoplayguard")
 # Give Lavalink/Discord a moment before rejoining; right after a shutdown the
 # node still has the old guild state for a few hundred ms.
 RESTART_DELAY = 5
-# Backoff between the retry attempts of one restart.
-RETRY_DELAYS = (10, 30, 60)
+# Backoff between the retry attempts of one restart. A YouTube bot check /
+# IP block usually lasts hours (reports range from ~12 to 24 h, and every new
+# failed request can extend it), so retrying within seconds is pointless:
+# 10, 15 and 30 minutes spread one restart cycle over ~55 minutes.
+RETRY_DELAYS = (600, 900, 1800)
+# After a cycle where every attempt failed, wait this long before a new cycle
+# may start (watchdog included) - otherwise it would hammer YouTube again in
+# the very next minute while the block is still active.
+FAIL_COOLDOWN = 1800
 # How long an "increase_error_counter returned True" stays valid. The dispatch
 # we listen to happens in the same tick, so this only guards against stragglers.
 ERROR_WINDOW = 180
@@ -41,7 +48,7 @@ CACHE_SECONDS = 30
 class AutoplayGuard(commands.Cog):
     """Keeps 24/7 autoplay alive by restarting players Audio gave up on."""
 
-    __version__ = "1.0.0"
+    __version__ = "1.1.0"
     __author__ = "cens0r3d"
 
     def __init__(self, bot: Red, *args, **kwargs):
@@ -69,6 +76,8 @@ class AutoplayGuard(commands.Cog):
         self._last_result: Dict[int, str] = {}
         # guild_id -> last "rate limit reached" notice, so it is not repeated
         self._limit_notified: Dict[int, float] = {}
+        # guild_id -> time.time() until which no new restart cycle may start
+        self._cooldown_until: Dict[int, float] = {}
         self._vc_cache: Dict[int, int] = {}
         self._notify_cache: Dict[int, int] = {}
 
@@ -196,6 +205,13 @@ class AutoplayGuard(commands.Cog):
         running = self._tasks.get(guild.id)
         if running is not None and not running.done():
             return False, "a restart is already running"
+        if not force:
+            cooldown = self._cooldown_until.get(guild.id, 0.0) - time.time()
+            if cooldown > 0:
+                return (
+                    False,
+                    f"cooling down after a failed restart ({int(cooldown)}s left)",
+                )
         limit = await self.config.guild(guild).max_restarts()
         if not self._rate_ok(guild.id, limit):
             # One alert per half hour, otherwise every error would repeat it.
@@ -209,7 +225,11 @@ class AutoplayGuard(commands.Cog):
                     "Join the voice channel and start playback manually, or check the Lavalink log.",
                 )
             return False, f"rate limit reached ({limit}/h)"
-        self._tasks[guild.id] = asyncio.create_task(self._restart(guild, record=record))
+        # Count the cycle when it starts, not when it ends: with retries spread
+        # over ~55 minutes the hourly limit would otherwise never see it.
+        if record:
+            self._restarts.setdefault(guild.id, []).append(time.time())
+        self._tasks[guild.id] = asyncio.create_task(self._restart(guild))
         return True, "restart scheduled"
 
     def _rate_ok(self, guild_id: int, limit: int) -> bool:
@@ -224,7 +244,7 @@ class AutoplayGuard(commands.Cog):
             lock = self._locks[guild_id] = asyncio.Lock()
         return lock
 
-    async def _restart(self, guild: discord.Guild, *, record: bool = True) -> None:
+    async def _restart(self, guild: discord.Guild) -> None:
         try:
             async with self._lock(guild.id):
                 await self._do_restart(guild)
@@ -233,12 +253,10 @@ class AutoplayGuard(commands.Cog):
         except Exception:
             log.exception("Autoplay guard crashed while restarting %s", guild.id)
             self._last_result[guild.id] = "internal error, see log"
+            self._cooldown_until[guild.id] = time.time() + FAIL_COOLDOWN
             await self._notice(
                 guild, "⚠️ Autoplay guard hit an internal error – check the bot log."
             )
-        finally:
-            if record:
-                self._restarts.setdefault(guild.id, []).append(time.time())
 
     async def _do_restart(self, guild: discord.Guild) -> bool:
         audio = self.bot.get_cog("Audio")
@@ -302,6 +320,7 @@ class AutoplayGuard(commands.Cog):
             return True
 
         self._last_result[guild.id] = f"failed after {attempts} attempts: {last_error}"
+        self._cooldown_until[guild.id] = time.time() + FAIL_COOLDOWN
         log.error(
             "Autoplay guard could not restart playback in guild %s after %s attempts: %s",
             guild.id,
@@ -311,9 +330,10 @@ class AutoplayGuard(commands.Cog):
         await self._notice(
             guild,
             "⚠️ Autoplay guard failed to restart playback after "
-            f"{attempts} attempts.\n`{last_error}`\n"
-            "If YouTube keeps refusing every client, the Lavalink youtube plugin "
-            "needs OAuth or a PoToken – restarting will not fix that.",
+            f"{attempts} attempts over ~1 hour.\n`{last_error}`\n"
+            "Trying again in 30 minutes. If YouTube keeps refusing every client, "
+            "the Lavalink youtube plugin needs OAuth or a PoToken – restarting "
+            "will not fix that.",
         )
         return False
 
@@ -461,8 +481,13 @@ class AutoplayGuard(commands.Cog):
                 return
             if player.current is not None or player.queue:
                 return
-        log.info("Watchdog: no playback in guild %s, nudging autoplay", guild.id)
-        await self._maybe_handle(guild, reason="watchdog")
+        ok, why = await self._maybe_handle(guild, reason="watchdog")
+        if ok:
+            log.info("Watchdog: no playback in guild %s, nudging autoplay", guild.id)
+        else:
+            log.verbose(
+                "Watchdog: no playback in guild %s, not nudging: %s", guild.id, why
+            )
 
     # -------------------------------------------------------------- listeners
 
@@ -594,6 +619,12 @@ class AutoplayGuard(commands.Cog):
             value=notify_channel.mention if notify_channel else "channel of last track",
         )
         embed.add_field(name="Restarts last hour", value=f"{recent}/{limit}")
+        cooldown = self._cooldown_until.get(guild.id, 0.0) - now
+        if cooldown > 0:
+            embed.add_field(
+                name="Cooldown",
+                value=f"next try in {int(cooldown // 60) + 1} min",
+            )
         embed.add_field(name="Player", value=playback, inline=False)
         last = self._last_result.get(guild.id)
         if last:

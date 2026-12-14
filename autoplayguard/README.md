@@ -32,8 +32,16 @@ On a real error shutdown it:
    player again,
 5. posts one short line in the report channel (optional).
 
-If a step fails it retries after 10, 30 and 60 seconds. At most
-`maxrestarts` restarts per hour are allowed (default 6), so a permanently
+If a step fails the cog retries after **10, 15 and 30 minutes** — one cycle
+spans about an hour with four attempts. Retrying within seconds is pointless:
+a YouTube bot check (`Sign in to confirm you're not a bot`) or IP block usually
+lasts hours; field reports range from ~12 to 24 hours, and every new failed
+request can extend it. So the cog does not hammer the node.
+
+After a cycle where every attempt failed, the cog waits another **30 minutes**
+(cooldown) before a new cycle may start, watchdog included. Meanwhile the
+status embed shows `Cooldown: next try in N min`. At most `maxrestarts` cycles
+per hour are allowed (default 6, counted when a cycle starts), so a permanently
 broken source cannot turn into an endless reconnect loop.
 
 ## Install
@@ -91,7 +99,10 @@ YouTube-side block, not a Red bug. Two Lavalink-side cures, both in
   account, but you have to run or buy the provider.
 
 Until one of those is configured, expect this cog to fire every few hundred
-hours and to give up when the block lasts longer than its restart limit.
+hours. A block typically clears after a few hours to a day; with the 10/15/30
+minute cycle the cog usually catches the moment it is gone and playback resumes
+on its own. If every attempt keeps failing, the 6-per-hour limit stops it and
+the cog says so.
 
 ## Troubleshooting
 
@@ -103,7 +114,8 @@ hours and to give up when the block lasts longer than its restart limit.
 - **"rate limit reached".** The source is broken for longer than restarts can
   bridge. Fix the source, then `[p]autoplayguard test`.
 - **Restart happened but the next track fails too.** That is the expected
-  YouTube block; the cog retries three times per attempt and then reports.
+  YouTube block; one cycle makes four attempts over about an hour, then the
+  cog reports and pauses for 30 minutes before trying again.
 - **Watchdog reconnects although nobody is listening.** That is what a 24/7
   channel wants, but it fights Audio's own timeouts: with `watchdog` on, turn
   `[p]audioset emptydc` (and `[p]audioset emptypause` if you want music in an
