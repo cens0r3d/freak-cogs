@@ -432,7 +432,7 @@ async def get_waveform(audio: bytes, samples: int = 100) -> str:
 # the cog
 # --------------------------------------------------------------------------- #
 class Kartoffel(commands.Cog):
-    """German text-to-speech with Kartoffel-TinyVoca (CPU, 74 voices)."""
+    """German text-to-speech with Kartoffel-TinyVoca v0.4 (CPU, 73 voices)."""
 
     __version__ = "1.0.0"
     __author__ = "cens0r3d"

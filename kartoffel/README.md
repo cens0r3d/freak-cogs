@@ -1,7 +1,7 @@
 # Kartoffel
 
 German text-to-speech that runs **on the CPU**. The engine is
-[Kartoffel-TinyVoca-v0.1](https://huggingface.co/SebastianBodza/Kartoffel-TinyVoca-v0.1)
+[Kartoffel-TinyVoca-v0.4](https://huggingface.co/SebastianBodza/Kartoffel-TinyVoca-v0.4)
 by SebastianBodza: **v0.4**, 31.5 million parameters (Conformer-RoPE text
 encoder, 2-step rectified-flow mel generator, anti-metallic NSF-iSTFTNet
 vocoder), a 60 MB fp16 `model.safetensors`, **73 German voices** (female
@@ -58,7 +58,7 @@ deleted when the v0.4 model is downloaded.
 | `[p]kttsfile [voice] <text>` | Render the text and post it as an mp3 attachment |
 | `[p]kttsvoice [<code>\|reset]` | Show or set **your** default voice |
 | `[p]kttsguildvoice [<code>\|reset]` | Show or set this server's default voice (**Manage Server**) |
-| `[p]kttsvoices` | List all 74 voice codes, grouped female / male / studio |
+| `[p]kttsvoices` | List all 73 voice codes, grouped female / male / studio |
 | `[p]kttsinfo` | Model status, size, threads, last real-time factor |
 
 Every answer is an embed: results show voice, length, realtime factor, character
@@ -103,5 +103,5 @@ stays in the cog data directory (`model-v0.4/`) until you delete it.
 
 ## Credits
 
-- Model: [SebastianBodza/Kartoffel-TinyVoca-v0.1](https://huggingface.co/SebastianBodza/Kartoffel-TinyVoca-v0.1),
+- Model: [SebastianBodza/Kartoffel-TinyVoca-v0.4](https://huggingface.co/SebastianBodza/Kartoffel-TinyVoca-v0.4),
   CC-BY-4.0. The cog only downloads and runs it.
