@@ -26,14 +26,18 @@ without a command collision.
 [p]load kartoffel
 ```
 
-Python packages (`torch` is the big one — install the **CPU build** first so
-pip does not pull two gigabytes of CUDA wheels):
+Python packages (in the bot's venv; `torch` is the big one — install the
+**CPU build** so pip does not pull two gigabytes of CUDA wheels):
 
 ```
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install safetensors soundfile huggingface_hub
 ```
 
+`torch` is deliberately **not** in `info.json` requirements: Red installs cog
+requirements with `pip install -U`, which would replace the CPU build with the
+CUDA wheel from PyPI. Install torch once by hand, the rest is handled by
+`[p]cog install`.
 On the host: `ffmpeg` (built with `libmp3lame`, the default on Debian/Ubuntu)
 and `ffprobe` — `apt install ffmpeg` covers both. `espeak-ng` is **not**
 needed: the German grapheme-to-phoneme model (`dizione`) ships inside the model
