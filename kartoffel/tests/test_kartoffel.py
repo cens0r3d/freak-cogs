@@ -24,7 +24,7 @@ assert spec is not None and spec.loader is not None
 kartoffel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(kartoffel)
 
-MODEL_DIR = Path(os.environ.get("KARTOFFEL_TEST_MODEL", Path.home() / "dev" / "kartoffel-model"))
+MODEL_DIR = Path(os.environ.get("KARTOFFEL_TEST_MODEL", Path.home() / "dev" / "kartoffel-model-v4"))
 
 parse_voice = kartoffel.parse_voice
 plan_chunks = kartoffel.plan_chunks
@@ -121,8 +121,9 @@ def engine():
 )
 class TestEngine:
     def test_voices(self, engine):
-        assert len(engine.voices) == 74
+        assert len(engine.voices) == 73
         assert {"f01", "m10", "s01"} <= set(engine.voices)
+        assert "f04" not in engine.voices
 
     def test_short_synthesis(self, engine):
         samples = engine.synthesize("Hallo, ich bin eine Kartoffel.", "m10")
@@ -146,3 +147,29 @@ class TestEngine:
         text = "Guten Morgen! " * 40
         chunks = plan_chunks(text, engine.measure)
         assert all(engine.measure(c) <= kartoffel.MAX_PHONEMES for c in chunks)
+
+class TestResultEmbed:
+    @staticmethod
+    def _cog():
+        cog = object.__new__(kartoffel.Kartoffel)
+        cog._engine = None
+        cog._last_rtf = 0.25
+        return cog
+
+    def test_result_embed_fields(self):
+        embed = self._cog()._result_embed("Hallo Welt", "m10", 1.234, "Voice message")
+        assert "`m10`" in embed.title and "Male" in embed.title
+        assert embed.description == "> Hallo Welt"
+        names = [f.name for f in embed.fields]
+        assert names == ["Length", "Speed", "Characters", "Output"]
+        assert embed.fields[0].value == "1.2 s"
+        assert embed.fields[1].value == "4× realtime"
+
+    def test_long_text_is_previewed(self):
+        embed = self._cog()._result_embed("x" * 400, "f29", 2.0, "mp3 attachment")
+        assert len(embed.description) < 200
+
+    def test_footer_names_model(self):
+        embed = self._cog()._embed("t", "d", kartoffel.COLOR_ERROR)
+        assert "v0.4" in embed.footer.text
+        assert embed.colour.value == kartoffel.COLOR_ERROR

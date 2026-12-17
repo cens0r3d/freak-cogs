@@ -1,9 +1,10 @@
 """German text-to-speech on the CPU with Kartoffel-TinyVoca.
 
-Kartoffel-TinyVoca-v0.1 is a 6.8M-parameter German TTS model (26 MB
-safetensors, 74 voices) from SebastianBodza on Hugging Face. It needs no GPU:
-a 10 second sentence comes out in about half a second on a few CPU threads.
-The model checkout is downloaded into the cog's data directory on first use.
+Kartoffel-TinyVoca-v0.4 is a 31.5M-parameter German TTS model (Conformer-RoPE
++ 2-step rectified flow, 60 MB fp16 safetensors, 73 voices) from SebastianBodza
+on Hugging Face. It needs no GPU; a few CPU threads are enough for a sentence
+in well under a second. The model checkout is downloaded into the cog's data
+directory on first use.
 
 The front end (German grapheme-to-phoneme) is ``dizione``, which ships inside
 the model repository, so ``espeak-ng`` is not required.
@@ -32,6 +33,7 @@ import io
 import json
 import logging
 import re
+import shutil
 import struct
 import sys
 import time
@@ -49,17 +51,28 @@ if TYPE_CHECKING:  # pragma: no cover
 
 log = logging.getLogger("red.freak_cogs.kartoffel")
 
-MODEL_REPO = "SebastianBodza/Kartoffel-TinyVoca-v0.1"
+MODEL_REPO = "SebastianBodza/Kartoffel-TinyVoca-v0.4"
 #: Only the files the engine needs - the repository also ships sample audio,
 #: an ONNX export and a demo video that would triple the download.
-MODEL_PATTERNS = ("kartoffel_tinyvoca.py", "config.json", "model.safetensors", "src/*")
+MODEL_PATTERNS = ("kartoffel_tinyvoca_v4.py", "config.json", "model.safetensors", "src/*")
 MODEL_FILES = (
-    "kartoffel_tinyvoca.py",
+    "kartoffel_tinyvoca_v4.py",
     "config.json",
     "model.safetensors",
     "src/tiny_voca/model.py",
     "src/dizione/__init__.py",
 )
+MODEL_DIRNAME = "model-v0.4"
+#: Version 0.1 used a different model layout; its checkout is dead weight now.
+LEGACY_MODEL_DIRNAME = "model"
+MODEL_ENGINE_FILE = "kartoffel_tinyvoca_v4.py"
+MODEL_ENGINE_CLASS = "KartoffelTinyVocaV4"
+
+#: Embed colours: Kartoffel gold for results, red for errors, blurple for info.
+COLOR_OK = 0xC9A227
+COLOR_ERROR = 0xE74C3C
+COLOR_INFO = 0x5865F2
+VOICE_LABELS = {"f": "Female", "m": "Male", "s": "Studio / narrator"}
 
 DEFAULT_VOICE = "m10"
 #: Longest text accepted per command; longer texts are cut off by Discord anyway.
@@ -247,12 +260,11 @@ class KartoffelEngine:
         model_dir = Path(model_dir)
         if str(model_dir) not in sys.path:
             sys.path.insert(0, str(model_dir))
-        module = import_module("kartoffel_tinyvoca")
+        module = import_module("kartoffel_tinyvoca_v4")
         self._text = import_module("tiny_voca.text")
-        self._engine = module.KartoffelTinyVoca.from_pretrained(
-            str(model_dir), device="cpu"
-        )
-        self.voices: list[str] = list(self._engine.voices)
+        engine_cls = getattr(module, MODEL_ENGINE_CLASS)
+        self._engine = engine_cls.from_pretrained(str(model_dir), device="cpu")
+        self.voices: list[str] = list(self._engine.voices_list)
         self.sample_rate: int = int(self._engine.sample_rate)
         self.threads = threads
 
@@ -432,7 +444,7 @@ class Kartoffel(commands.Cog):
         self.config.register_user(voice=None)
         self.config.register_guild(voice=None)
         self._data_dir = cog_data_path(self)
-        self._model_dir = self._data_dir / "model"
+        self._model_dir = self._data_dir / MODEL_DIRNAME
         self._engine: Optional[KartoffelEngine] = None
         self._load_lock = asyncio.Lock()
         self._synth_lock = asyncio.Lock()
@@ -460,6 +472,9 @@ class Kartoffel(commands.Cog):
 
     def _load_engine(self) -> KartoffelEngine:
         if not model_present(self._model_dir):
+            legacy = self._data_dir / LEGACY_MODEL_DIRNAME
+            if legacy.is_dir():
+                shutil.rmtree(legacy, ignore_errors=True)
             log.info("Downloading %s into %s", MODEL_REPO, self._model_dir)
             download_model(self._model_dir)
         started = time.monotonic()
@@ -514,6 +529,36 @@ class Kartoffel(commands.Cog):
             )
         return None
 
+    # ---- embeds ---------------------------------------------------------- #
+    def _footer(self) -> str:
+        count = len(self._engine.voices) if self._engine is not None else 73
+        return f"Kartoffel-TinyVoca v0.4 · {count} voices · CPU"
+
+    def _embed(
+        self,
+        title: Optional[str] = None,
+        description: Optional[str] = None,
+        colour: int = COLOR_OK,
+    ) -> discord.Embed:
+        embed = discord.Embed(title=title, description=description, colour=discord.Colour(colour))
+        embed.set_footer(text=self._footer())
+        return embed
+
+    async def _fail(self, ctx: commands.Context, message: str) -> None:
+        await ctx.send(embed=self._embed("Something went wrong", message, COLOR_ERROR))
+
+    def _result_embed(self, text: str, voice: str, seconds: float, output: str) -> discord.Embed:
+        label = VOICE_LABELS.get(voice[:1], "Voice")
+        embed = self._embed(f"🥔 {label} · `{voice}`")
+        preview = text if len(text) <= 180 else text[:177] + "…"
+        embed.description = f"> {preview}"
+        embed.add_field(name="Length", value=f"{seconds:.1f} s", inline=True)
+        if self._last_rtf:
+            embed.add_field(name="Speed", value=f"{1 / self._last_rtf:.0f}× realtime", inline=True)
+        embed.add_field(name="Characters", value=str(len(text)), inline=True)
+        embed.add_field(name="Output", value=output, inline=True)
+        return embed
+
     # ---- commands -------------------------------------------------------- #
     @commands.hybrid_command(name="ktts", usage="[voice] <text>")
     @commands.cooldown(3, 20, commands.BucketType.user)
@@ -528,25 +573,31 @@ class Kartoffel(commands.Cog):
         voice_code, body = parse_voice(text)
         problem = self._check_text(body)
         if problem:
-            await ctx.send(problem)
+            await self._fail(ctx, problem)
             return
         async with ctx.typing():
             try:
-                samples, _, rate = await self._synthesize(body, voice_code, ctx.author, ctx.guild)
+                samples, voice, rate = await self._synthesize(body, voice_code, ctx.author, ctx.guild)
+                seconds = len(samples) / float(rate)
                 ogg = await to_ogg_opus(wav_bytes(samples, rate))
                 duration = await get_duration(ogg)
                 waveform = await get_waveform(ogg)
                 await self._send_voice_message(ctx.channel, ogg, duration, waveform)
             except KartoffelError as exc:
-                await ctx.send(str(exc))
+                await self._fail(ctx, str(exc))
+                return
             except FileNotFoundError:
-                await ctx.send(
+                await self._fail(
+                    ctx,
                     "ffmpeg/ffprobe are not installed on the host, so voice messages are "
-                    "unavailable. `[p]kttsfile` needs ffmpeg too."
+                    "unavailable. `kttsfile` needs ffmpeg too.",
                 )
+                return
             except Exception:
                 log.exception("Kartoffel voice message failed")
-                await ctx.send("Creating the voice message failed. Check the logs for details.")
+                await self._fail(ctx, "Creating the voice message failed. Check the logs for details.")
+                return
+        await ctx.send(embed=self._result_embed(body, voice, seconds, "Voice message"))
 
     @commands.command(name="kttsfile", usage="[voice] <text>")
     @commands.cooldown(2, 15, commands.BucketType.user)
@@ -556,25 +607,29 @@ class Kartoffel(commands.Cog):
         voice_code, body = parse_voice(text)
         problem = self._check_text(body)
         if problem:
-            await ctx.send(problem)
+            await self._fail(ctx, problem)
             return
         async with ctx.typing():
             try:
                 samples, voice, rate = await self._synthesize(body, voice_code, ctx.author, ctx.guild)
+                seconds = len(samples) / float(rate)
                 mp3 = await to_mp3(wav_bytes(samples, rate))
             except KartoffelError as exc:
-                await ctx.send(str(exc))
+                await self._fail(ctx, str(exc))
                 return
             except FileNotFoundError:
-                await ctx.send("ffmpeg is not installed on the host, so mp3 output is unavailable.")
+                await self._fail(ctx, "ffmpeg is not installed on the host, so mp3 output is unavailable.")
                 return
             except Exception:
                 log.exception("Kartoffel mp3 export failed")
-                await ctx.send("Creating the mp3 failed. Check the logs for details.")
+                await self._fail(ctx, "Creating the mp3 failed. Check the logs for details.")
                 return
         buffer = io.BytesIO(mp3)
         buffer.seek(0)
-        await ctx.send(file=discord.File(buffer, filename=f"kartoffel-{voice}.mp3"))
+        embed = self._result_embed(body, voice, seconds, "mp3 attachment")
+        await ctx.send(
+            embed=embed, file=discord.File(buffer, filename=f"kartoffel-{voice}.mp3")
+        )
 
     @commands.command(name="kttsvoice")
     async def kttsvoice(self, ctx: commands.Context, voice: Optional[str] = None) -> None:
@@ -585,19 +640,22 @@ class Kartoffel(commands.Cog):
             guild_voice = await self.config.guild(guild).voice() if guild else None
             effective = own or guild_voice or DEFAULT_VOICE
             source = "your default" if own else ("server default" if guild_voice else "built-in default")
-            await ctx.send(f"Your Kartoffel voice is `{effective}` ({source}).")
+            embed = self._embed("🔊 Your Kartoffel voice", f"`{effective}` — {VOICE_LABELS.get(effective[:1], 'Voice')} ({source})", COLOR_INFO)
+            await ctx.send(embed=embed)
             return
         voice = voice.strip().lower()
         if voice in ("reset", "default", "auto"):
             await self.config.user(ctx.author).voice.set(None)
-            await ctx.send(f"Your voice is back to the server default (`{DEFAULT_VOICE}` unless an admin changed it).")
+            embed = self._embed("🔊 Voice reset", f"Your voice is back to the server default (`{DEFAULT_VOICE}` unless an admin changed it).", COLOR_INFO)
+            await ctx.send(embed=embed)
             return
         engine = await self._get_engine()
         if voice not in engine.voices:
-            await ctx.send(f"Unknown voice `{voice}`. Use `[p]kttsvoices` to list the {len(engine.voices)} voices.")
+            await self._fail(ctx, f"Unknown voice `{voice}`. Use `[p]kttsvoices` to list the {len(engine.voices)} voices.")
             return
         await self.config.user(ctx.author).voice.set(voice)
-        await ctx.send(f"Your Kartoffel voice is now `{voice}`.")
+        embed = self._embed("🔊 Voice saved", f"Your Kartoffel voice is now `{voice}` ({VOICE_LABELS.get(voice[:1], 'Voice')}).", COLOR_INFO)
+        await ctx.send(embed=embed)
 
     @commands.command(name="kttsguildvoice")
     @commands.guild_only()
@@ -608,38 +666,44 @@ class Kartoffel(commands.Cog):
         assert guild is not None
         if voice is None:
             current = await self.config.guild(guild).voice() or DEFAULT_VOICE
-            await ctx.send(f"This server's Kartoffel voice is `{current}`.")
+            embed = self._embed("🔊 Server Kartoffel voice", f"`{current}` — {VOICE_LABELS.get(current[:1], 'Voice')}", COLOR_INFO)
+            await ctx.send(embed=embed)
             return
         voice = voice.strip().lower()
         if voice in ("reset", "default", "auto"):
             await self.config.guild(guild).voice.set(None)
-            await ctx.send(f"Server default reset to `{DEFAULT_VOICE}`.")
+            await ctx.send(embed=self._embed("🔊 Server voice reset", f"Server default reset to `{DEFAULT_VOICE}`.", COLOR_INFO))
             return
         engine = await self._get_engine()
         if voice not in engine.voices:
-            await ctx.send(f"Unknown voice `{voice}`. Use `[p]kttsvoices` to list the {len(engine.voices)} voices.")
+            await self._fail(ctx, f"Unknown voice `{voice}`. Use `[p]kttsvoices` to list the {len(engine.voices)} voices.")
             return
         await self.config.guild(guild).voice.set(voice)
-        await ctx.send(f"Server default Kartoffel voice is now `{voice}`.")
+        embed = self._embed("🔊 Server voice saved", f"Server default is now `{voice}` ({VOICE_LABELS.get(voice[:1], 'Voice')}).", COLOR_INFO)
+        await ctx.send(embed=embed)
 
     @commands.command(name="kttsvoices")
     async def kttsvoices(self, ctx: commands.Context) -> None:
-        """List the 74 Kartoffel voices."""
+        """List the Kartoffel voices."""
         engine = await self._get_engine()
         groups: dict[str, list[str]] = {"f": [], "m": [], "s": []}
         for code in engine.voices:
-            groups.setdefault(code[0], []).append(code)
-        labels = {"f": "Female", "m": "Male", "s": "Studio / narrator"}
-        lines = [
-            f"**{len(engine.voices)} Kartoffel voices** - put a code in front of the text: "
-            "`ktts f29 Guten Morgen`"
-        ]
+            groups.setdefault(code[:1], []).append(code)
+        embed = self._embed(
+            f"🎙 {len(engine.voices)} Kartoffel voices",
+            "Put a voice code in front of the text: `ktts f29 Guten Morgen`. "
+            "Set yours with `[p]kttsvoice <code>`.",
+            COLOR_INFO,
+        )
         for key in ("f", "m", "s"):
             codes = groups.get(key) or []
             if codes:
-                lines.append(f"**{labels[key]}** ({len(codes)}): " + " ".join(f"`{c}`" for c in codes))
-        lines.append("Set your default with `[p]kttsvoice <code>`.")
-        await ctx.send("\n".join(lines))
+                embed.add_field(
+                    name=f"{VOICE_LABELS[key]} ({len(codes)})",
+                    value=" ".join(f"`{c}`" for c in codes),
+                    inline=False,
+                )
+        await ctx.send(embed=embed)
 
     @commands.command(name="kttsinfo")
     async def kttsinfo(self, ctx: commands.Context) -> None:
@@ -647,25 +711,39 @@ class Kartoffel(commands.Cog):
         present = model_present(self._model_dir)
         size = 0
         if present:
-            for name in MODEL_FILES:
-                try:
-                    size += (self._model_dir / name).stat().st_size
-                except OSError:
-                    pass
-        lines = [
-            f"**Kartoffel TTS** (`{MODEL_REPO}`)",
-            f"Model: {'downloaded' if present else 'not downloaded yet'} "
-            f"({size / 1_048_576:.1f} MB under `{self._model_dir}`)",
-            f"Engine: {'loaded' if self._engine is not None else 'not loaded yet'} "
-            f"({THREADS} CPU threads, {SAMPLE_RATE} Hz, 74 voices, max {MAX_PHONEMES} phonemes per chunk)",
-            f"Text limit: {MAX_TEXT_CHARS} characters per command",
-        ]
+            for item in self._model_dir.rglob("*"):
+                if item.is_file():
+                    try:
+                        size += item.stat().st_size
+                    except OSError:
+                        pass
+        embed = self._embed("🥔 Kartoffel TTS", None, COLOR_INFO)
+        embed.add_field(
+            name="Model",
+            value=f"{'downloaded' if present else 'not downloaded yet'} · {size / 1_048_576:.1f} MB\n`{MODEL_REPO}`",
+            inline=False,
+        )
+        embed.add_field(
+            name="Engine",
+            value=f"{'loaded' if self._engine is not None else 'not loaded yet'} · CPU, {THREADS} threads · {SAMPLE_RATE} Hz",
+            inline=True,
+        )
+        embed.add_field(
+            name="Voices",
+            value=f"{len(self._engine.voices) if self._engine else 73} · `[p]kttsvoices`",
+            inline=True,
+        )
+        embed.add_field(
+            name="Limits",
+            value=f"{MAX_TEXT_CHARS} chars per command\n{MAX_PHONEMES} phonemes / chunk, auto-split",
+            inline=False,
+        )
         if self._last_rtf:
-            lines.append(f"Last synthesis: RTF {self._last_rtf:.3f} ({1 / self._last_rtf:.0f}x realtime)")
+            embed.add_field(name="Last synthesis", value=f"RTF {self._last_rtf:.3f} · {1 / self._last_rtf:.0f}× realtime", inline=True)
         if ctx.guild:
             guild_voice = await self.config.guild(ctx.guild).voice() or DEFAULT_VOICE
-            lines.append(f"Server voice: `{guild_voice}`")
-        await ctx.send("\n".join(lines))
+            embed.add_field(name="Server voice", value=f"`{guild_voice}`", inline=True)
+        await ctx.send(embed=embed)
 
     # ---- voice message plumbing ------------------------------------------ #
     async def _send_voice_message(
