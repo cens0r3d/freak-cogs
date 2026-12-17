@@ -1,0 +1,33 @@
+{
+    "author": [
+        "cens0r3d"
+    ],
+    "name": "Kartoffel",
+    "short": "German text-to-speech on the CPU with Kartoffel-TinyVoca (74 voices).",
+    "description": "German text-to-speech that runs on the CPU only: Kartoffel-TinyVoca-v0.1 is a 6.8M-parameter, 26 MB model with 74 German voices (f01-f32, m02-m32, s01-s23) and no metallic ringing. `[p]ktts <text>` posts a native Discord voice message (ogg/opus), `[p]kttsfile <text>` posts an mp3 attachment. Nothing is played in a voice channel. A voice code in front of the text (like `m10` or `f29`) picks the voice for one message; `[p]kttsvoice` sets your own default, `[p]kttsguildvoice` the server default. The model is downloaded into the cog's data directory on first use; German grapheme-to-phoneme comes from the bundled dizione package, so espeak-ng is not needed.",
+    "end_user_data_statement": "This cog stores each user's chosen default voice (a short code like 'f29') and an optional per-guild default voice in Red's Config. Nothing else about users is stored; generated audio is sent and never written to disk.",
+    "install_msg": "Thank you for installing Kartoffel!\n\nGerman TTS on the CPU, 74 voices, 26 MB model, output as Discord voice message or mp3 file. Requirements: Python packages `torch` (CPU build!), `safetensors`, `soundfile`, `huggingface_hub` and `numpy`; on the host `ffmpeg` (with libmp3lame) and `ffprobe`.\n\nInstall torch as CPU build so you do not pull two gigabytes of CUDA wheels:\n  pip install torch --index-url https://download.pytorch.org/whl/cpu\n  pip install safetensors soundfile huggingface_hub\n\nThe model is downloaded into the cog's data directory the first time you use it. Then:\n  [p]ktts Hallo Welt            Post a native voice message\n  [p]ktts m10 Hallo Welt        Pick a voice for one message\n  [p]kttsfile Hallo Welt        Post an mp3 attachment instead\n  [p]kttsvoices                 List all 74 voice codes\n  [p]kttsvoice f29              Set your default voice\n\nNo Audio cog needed - the cog does not touch voice channels.",
+    "requirements": [
+        "torch>=2.0",
+        "safetensors",
+        "soundfile",
+        "huggingface_hub",
+        "numpy"
+    ],
+    "tags": [
+        "voice",
+        "tts",
+        "speech",
+        "german",
+        "audio"
+    ],
+    "min_bot_version": "3.5.0",
+    "min_python_version": [
+        3,
+        10,
+        0
+    ],
+    "hidden": false,
+    "disabled": false,
+    "type": "COG"
+}

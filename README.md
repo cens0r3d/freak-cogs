@@ -46,6 +46,7 @@ running bot and fixed by hand.
 | [fakemessage](fakemessage/README.md) | Fake screenshots of Discord, WhatsApp, Telegram, Instagram, Snapchat, iMessage, YouTube, X, Facebook, Reddit, Twitch and Kick, with optional pictures. |
 | [quoter](quoter/README.md) | Turns a message into a quote card (`[p]quote`, alias `[p]quoter`) - gradient/avatar or photo-and-text split - from a reply, a link or the message menu. |
 | [diskinfo](diskinfo/README.md) | Disk usage of the bot's host: an embed with bars, plus an optional PNG chart. |
+| [kartoffel](kartoffel/README.md) | German text-to-speech on the CPU: 74 voices, 26 MB model, speaks in your voice channel as `ktts` or posts a native voice message. |
 
 Every cog folder has its own README with the full command list, setup steps and troubleshooting.
 
