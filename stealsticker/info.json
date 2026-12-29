@@ -1,0 +1,32 @@
+{
+    "author": [
+        "cens0r3d"
+    ],
+    "name": "StealSticker",
+    "short": "Steal stickers, images and custom emojis from messages into this server.",
+    "description": "Reply to a message with `[p]stealsticker` (alias `[p]ss`) to grab whatever is on it: a sticker becomes a server sticker, an image becomes a server sticker, a custom emoji becomes a server emoji. Messages with several candidates get a select menu. `[p]ss sticker` and `[p]ss emoji` force the result type, a message link or id reaches other channels, pasted custom emoji markup works directly, and text after the source becomes the name. Images are scaled to Discord's limits with Pillow - 320x320 PNG/APNG/GIF up to 512 KiB for stickers, 128x128 PNG/GIF up to 256 KiB for emojis - animations are kept, trimmed to five seconds or dropped to a still frame when they do not fit. `[p]ss list` shows the server's stickers and emojis with the free slots, `[p]ss settings access` limits the commands to Manage Server or Expressions holders.",
+    "end_user_data_statement": "This cog stores no user data. It keeps a single per-guild setting (who may use the commands) in Red's Config.",
+    "install_msg": "Thank you for installing StealSticker!\n\nReply to a sticker, image or custom emoji and use `[p]stealsticker` (alias `[p]ss`) to upload it to this server. The bot needs the **Create Expressions** permission (Server Settings -> Roles); sticker slots are 5 by default and grow with Server Boosts.\n\nCommands:\n  [p]ss                 Steal from the replied message\n  [p]ss <link> [name]   Steal from a message link or id, optional name\n  [p]ss sticker         Force the result to be a sticker\n  [p]ss emoji           Force the result to be an emoji\n  [p]ss list            Stickers, emojis and free slots\n  [p]ss settings        Who may steal (admin)\n\nPillow is installed as a requirement (`pillow>=10.0`); if the cog reports it missing, run `[p]pipinstall pillow` and reload the cog.",
+    "requirements": [
+        "pillow>=10.0"
+    ],
+    "tags": [
+        "stickers",
+        "emojis",
+        "expressions",
+        "utility",
+        "server"
+    ],
+    "min_bot_version": "3.5.0",
+    "min_python_version": [
+        3,
+        9,
+        0
+    ],
+    "permissions": [
+        "embed_links"
+    ],
+    "hidden": false,
+    "disabled": false,
+    "type": "COG"
+}

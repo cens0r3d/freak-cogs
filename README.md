@@ -47,6 +47,7 @@ running bot and fixed by hand.
 | [quoter](quoter/README.md) | Turns a message into a quote card (`[p]quote`, alias `[p]quoter`) - gradient/avatar or photo-and-text split - from a reply, a link or the message menu. |
 | [diskinfo](diskinfo/README.md) | Disk usage of the bot's host: an embed with bars, plus an optional PNG chart. |
 | [kartoffel](kartoffel/README.md) | German text-to-speech on the CPU: Kartoffel-TinyVoca v0.4, 73 voices, 60 MB model — voice message or mp3 file, embeds. |
+| [stealsticker](stealsticker/README.md) | Steals stickers, images and custom emojis from messages as server stickers and emojis (`[p]stealsticker`, alias `[p]ss`). |
 
 Every cog folder has its own README with the full command list, setup steps and troubleshooting.
 
